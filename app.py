@@ -6,6 +6,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 app = FastAPI(title="DrishtiSaarthi")
+from figure_api import router as figure_router
+app.include_router(figure_router)
 REVIEWS: list = []  # in-memory teacher queue (swap for a DB in production)
 MODEL = os.getenv("VISION_MODEL", "claude-sonnet-5-5")
 PROMPT = ("Convert this STEM figure to JSON only. Function graph: {\"type\":\"function\",\"title\":str,"
@@ -16,25 +18,37 @@ PROMPT = ("Convert this STEM figure to JSON only. Function graph: {\"type\":\"fu
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "live_model": bool(os.getenv("ANTHROPIC_API_KEY"))}
+    return {"ok": True, "live_model": bool(os.getenv("LLM_API_KEY") or os.getenv("ANTHROPIC_API_KEY"))}
 
 @app.post("/api/analyze")
 async def analyze(file: UploadFile = File(...)):
-    key = os.getenv("ANTHROPIC_API_KEY")
-    if not key:
-        return {"error": "no_api_key", "message": "Live mode needs ANTHROPIC_API_KEY. Demo figures still work."}
+    """Provider-agnostic: any OpenAI-compatible API (Groq, OpenRouter, Gemini) or Anthropic."""
+    base, okey, akey = os.getenv("LLM_BASE_URL"), os.getenv("LLM_API_KEY"), os.getenv("ANTHROPIC_API_KEY")
+    if not ((base and okey) or akey):
+        return {"error": "no_api_key", "message": "Live mode needs LLM_BASE_URL + LLM_API_KEY. Demo figures still work."}
+    mime = file.content_type or "image/png"
     img = base64.b64encode(await file.read()).decode()
-    body = {"model": MODEL, "max_tokens": 1200, "messages": [{"role": "user", "content": [
-        {"type": "image", "source": {"type": "base64", "media_type": file.content_type or "image/png", "data": img}},
-        {"type": "text", "text": PROMPT}]}]}
-    async with httpx.AsyncClient(timeout=60) as c:
-        r = await c.post("https://api.anthropic.com/v1/messages", json=body,
-                         headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+    async with httpx.AsyncClient(timeout=90) as c:
+        if base and okey:
+            body = {"model": os.environ["VISION_MODEL"], "max_tokens": 1200, "temperature": 0, "messages": [{"role": "user", "content": [
+                {"type": "text", "text": PROMPT},
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{img}"}}]}]}
+            r = await c.post(base.rstrip("/") + "/chat/completions", json=body, headers={"Authorization": f"Bearer {okey}"})
+            text = r.json()["choices"][0]["message"]["content"] if r.status_code == 200 else ""
+        else:
+            body = {"model": MODEL, "max_tokens": 1200, "messages": [{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": mime, "data": img}},
+                {"type": "text", "text": PROMPT}]}]}
+            r = await c.post("https://api.anthropic.com/v1/messages", json=body,
+                             headers={"x-api-key": akey, "anthropic-version": "2023-06-01"})
+            text = r.json()["content"][0]["text"] if r.status_code == 200 else ""
     if r.status_code != 200:
         return {"error": "model_error", "message": r.text[:200]}
-    text = r.json()["content"][0]["text"]
     m = re.search(r"\{.*\}", text, re.S)
-    return json.loads(m.group(0)) if m else {"error": "unparseable", "message": "Could not read the figure."}
+    try:
+        return json.loads(m.group(0))
+    except Exception:
+        return {"error": "unparseable", "message": "Could not read the figure."}
 
 @app.post("/api/verify")
 def verify(g: dict):

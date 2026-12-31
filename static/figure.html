@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DrishtiSaarthi: figure tutor</title>
+<style>
+:root{--bg:#0b1020;--fg:#f4f6ff;--mut:#b6bfdc;--card:#141b34;--acc:#ffd54a;--ok:#5be19a;--warn:#ffb454;--bad:#ff7b7b;--line:#3a4570}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:20px/1.5 system-ui,Segoe UI,Arial,sans-serif}
+main{max-width:860px;margin:0 auto;padding:16px}
+h1{font-size:1.6rem;margin:.2em 0}h2{font-size:1.2rem;margin:.2em 0 .5em}
+.card{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:16px;margin:14px 0}
+label{display:block;margin:.6em 0 .2em;font-weight:600}
+input,select,button,textarea{font:inherit;color:var(--fg);background:#0e1430;border:2px solid var(--line);border-radius:10px;padding:10px 14px;min-height:48px}
+button{background:var(--acc);color:#111;border-color:var(--acc);font-weight:700;cursor:pointer}
+button.sec{background:#0e1430;color:var(--fg);border-color:var(--line)}
+button:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:4px solid #7fd1ff;outline-offset:2px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row>input[type=text]{flex:1;min-width:200px}
+#status{min-height:2em;color:var(--mut)}
+.conf{display:inline-block;padding:2px 12px;border-radius:999px;font-weight:700;color:#111}
+.conf.high{background:var(--ok)}.conf.medium{background:var(--warn)}.conf.low{background:var(--bad)}
+#trace{border:2px dashed var(--line);border-radius:12px;padding:10px}
+canvas{width:100%;height:auto;background:#fff;border-radius:8px}
+#answer{font-size:1.3rem;font-weight:700;min-height:1.6em}
+.small{font-size:.85rem;color:var(--mut)}
+.sr{position:absolute;left:-9999px}
+</style>
+</head>
+<body>
+<main>
+<h1>DrishtiSaarthi <span class="small">figure tutor (prototype)</span></h1>
+<p class="small" id="intro">Take a photo of a graph or a simple circuit. Hear what it shows, ask questions by voice or typing, and trace a graph by sound.</p>
+
+<button id="mic" autofocus>Start voice mode (M)</button>
+
+<div class="card">
+  <h2 id="h-step1">1. Choose a figure</h2>
+  <div class="row">
+    <div><label for="lang">Language / भाषा</label>
+      <select id="lang"><option value="en">English</option><option value="hi">हिन्दी</option></select></div>
+    <div><label for="token" id="l-token">Access code (if given)</label>
+      <input id="token" type="password" autocomplete="off"></div>
+  </div>
+  <label for="file" id="l-file">Photo or image of the figure</label>
+  <input id="file" type="file" accept="image/*" capture="environment">
+  <div class="row" style="margin-top:12px">
+    <button id="go">Read the figure</button>
+    <button id="repeat" class="sec" disabled>Repeat summary</button>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
+</div>
+
+<div class="card" id="result" hidden>
+  <h2 id="h-result">What I found</h2>
+  <p id="summary" tabindex="-1"></p>
+  <p><span id="conflabel"></span> <span class="conf" id="confbadge"></span></p>
+  <p id="caution" class="small"></p>
+  <ul id="notes" class="small"></ul>
+</div>
+
+<div class="card" id="tracecard" hidden>
+  <h2 id="h-trace">Hear the curve</h2>
+  <p class="small" id="tracehelp"></p>
+  <div id="trace" tabindex="0" role="application" aria-label="Curve tracer. Space plays the curve. Left and right arrows move along it.">
+    <canvas id="cv" width="800" height="400" aria-hidden="true"></canvas>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button id="play">Play curve (Space)</button>
+    <button id="stop" class="sec">Stop (Esc)</button>
+  </div>
+  <p id="pos" role="status" aria-live="polite" class="small"></p>
+</div>
+
+<div class="card" id="askcard" hidden>
+  <h2 id="h-ask">Ask a question</h2>
+  <label for="q" id="l-q">Your question</label>
+  <div class="row">
+    <input id="q" type="text" placeholder="e.g. What is the highest value of y?">
+    <button id="ask">Ask</button>
+  </div>
+  <p id="answer" role="status" aria-live="assertive"></p>
+  <p class="small" id="micnote"></p>
+</div>
+
+<p class="small" id="privacy"></p>
+</main>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const T={
+ en:{intro:"Take a photo of a graph or a simple circuit. Hear what it shows, ask questions by voice or typing, and trace a graph by sound.",
+  step1:"1. Choose a figure",lfile:"Photo or image of the figure",ltoken:"Access code (if given)",go:"Read the figure",repeat:"Repeat summary",
+  reading:"Reading the figure. This can take about 20 seconds.",found:"What I found",conf:"How sure I am:",
+  high:"fairly sure",medium:"somewhat sure",low:"not sure",
+  cautionLow:"I am not sure about this reading. Please ask a teacher to check it before relying on it.",
+  cautionOther:"This is a confidence estimate from two readings of the figure. It is not a guarantee.",
+  trace:"Hear the curve",tracehelp:"Click here or press Tab to reach the tracer. Space plays the whole curve. Left and right arrows move along it. Shift plus left or right jumps to the next key point. Escape stops. Higher pitch means higher y. Sound moving left to right means x increasing.",
+  play:"Play curve (Space)",stop:"Stop (Esc)",ask:"Ask a question",lq:"Your question",askb:"Ask",speak:"Speak",listening:"Listening...",
+  noKey:"Please choose an image first.",err:"Something went wrong: ",nomic:"Voice input is not available in this browser. Please type.",
+  micnote:"Voice input uses your browser's speech service, which may send audio to its provider.",
+  privacy:"Privacy: the image is sent to a third-party AI model to read it. This server does not store images or questions. Prototype: always check important answers with a teacher.",
+  circuit:"Circuits: I can describe them and answer questions, but there is no sound tracing for circuits yet.",
+  at:"x",bp:{max:"highest point",min:"lowest point",x_axis:"crosses the x axis",y_axis:"crosses the y axis"},
+  speechLang:"en-IN"},
+ hi:{intro:"किसी ग्राफ़ या सरल सर्किट की फ़ोटो लें। सुनें कि वह क्या दिखाता है, बोलकर या लिखकर सवाल पूछें, और ग्राफ़ को ध्वनि से टटोलें।",
+  step1:"1. आकृति चुनें",lfile:"आकृति की फ़ोटो या चित्र",ltoken:"एक्सेस कोड (यदि मिला हो)",go:"आकृति पढ़ें",repeat:"सारांश दोहराएँ",
+  reading:"आकृति पढ़ी जा रही है। इसमें लगभग 20 सेकंड लग सकते हैं।",found:"मुझे क्या मिला",conf:"मुझे कितना भरोसा है:",
+  high:"काफ़ी भरोसा",medium:"कुछ भरोसा",low:"भरोसा नहीं",
+  cautionLow:"मुझे इस पठन पर भरोसा नहीं है। कृपया इस पर निर्भर होने से पहले शिक्षक से जँचवाएँ।",
+  cautionOther:"यह आकृति के दो पठनों से निकाला गया अनुमान है। यह गारंटी नहीं है।",
+  trace:"वक्र को सुनें",tracehelp:"यहाँ क्लिक करें या Tab से पहुँचें। स्पेस पूरा वक्र बजाता है। बाएँ और दाएँ तीर वक्र के साथ चलते हैं। Shift के साथ तीर अगले मुख्य बिंदु पर जाते हैं। Escape रोकता है। ऊँची आवाज़ का मतलब ऊँचा y है। बाएँ से दाएँ जाती ध्वनि का मतलब x बढ़ रहा है।",
+  play:"वक्र बजाएँ (स्पेस)",stop:"रोकें (Esc)",ask:"सवाल पूछें",lq:"आपका सवाल",askb:"पूछें",speak:"बोलें",listening:"सुन रहा हूँ...",
+  noKey:"कृपया पहले चित्र चुनें।",err:"कुछ गड़बड़ हुई: ",nomic:"इस ब्राउज़र में आवाज़ से इनपुट उपलब्ध नहीं है। कृपया लिखें।",
+  micnote:"आवाज़ इनपुट आपके ब्राउज़र की स्पीच सेवा का उपयोग करता है, जो ऑडियो उसके प्रदाता को भेज सकती है।",
+  privacy:"गोपनीयता: चित्र पढ़ने के लिए किसी बाहरी AI मॉडल को भेजा जाता है। यह सर्वर चित्र या सवाल सहेजता नहीं है। यह प्रोटोटाइप है: ज़रूरी उत्तर शिक्षक से जाँचें।",
+  circuit:"सर्किट: मैं उसका वर्णन कर सकता हूँ और सवालों के जवाब दे सकता हूँ, पर सर्किट के लिए ध्वनि से टटोलना अभी नहीं है।",
+  at:"x",bp:{max:"सबसे ऊँचा बिंदु",min:"सबसे नीचा बिंदु",x_axis:"x-अक्ष को काटता है",y_axis:"y-अक्ष को काटता है"},
+  speechLang:"hi-IN"}
+};
+let L="en", S=null; // S = last analyze result
+const t=k=>T[L][k];
+let asking=false;
+
+/* ---------- speech out ---------- */
+function speakable(s){
+  const hi=L==="hi", w=(en,h)=>" "+(hi?h:en)+" ";
+  return String(s)
+    .replace(/\b([xy])-(axis|intercepts?)/gi,"$1 $2")
+    .replace(/\*\*\s*2\b|\^\s*2\b/g,w("squared","का वर्ग"))
+    .replace(/\*\*|\^/g,w("to the power","की घात"))
+    .replace(/\*/g,w("times","गुणा"))
+    .replace(/\bsin\b/g,w("sine of","साइन")).replace(/\bcos\b/g,w("cosine of","कोसाइन")).replace(/\btan\b/g,w("tangent of","टैन"))
+    .replace(/\bsqrt\b/g,w("square root of","वर्गमूल"))
+    .replace(/\bexp\b/g,w("e to the power","e की घात"))
+    .replace(/\bpi\b/g,w("pi","पाई"))
+    .replace(/[-−]/g,w("minus","माइनस"))
+    .replace(/\+/g,w("plus","प्लस"))
+    .replace(/\//g,w("divided by","भाग"))
+    .replace(/=/g,w("equals","बराबर"))
+    .replace(/[()]/g," ").replace(/\s+/g," ").trim();
+}
+let speaking=false, utter=null, speakGuard=null;
+function say(text){
+  try{
+    speechSynthesis.cancel(); pauseListening(); speaking=true;
+    const u=utter=new SpeechSynthesisUtterance(speakable(text)); u.lang=t("speechLang"); u.rate=0.95;
+    const done=()=>{ if(u!==utter) return; clearTimeout(speakGuard); speaking=false; listen(); };
+    u.onend=done; u.onerror=done;
+    clearTimeout(speakGuard); speakGuard=setTimeout(done,4000+u.text.length*120);
+    speechSynthesis.speak(u);
+  }catch(e){ speaking=false; }
+}
+function hush(){ try{ speechSynthesis.cancel(); }catch(e){} clearTimeout(speakGuard); utter=null; speaking=false; listen(); }
+function setStatus(s,speak){ $("status").textContent=s; if(speak) say(s); }
+
+/* ---------- language ---------- */
+function applyLang(){
+  L=$("lang").value; document.documentElement.lang=L;
+  $("intro").textContent=t("intro"); $("h-step1").textContent=t("step1"); $("l-file").textContent=t("lfile"); $("l-token").textContent=t("ltoken");
+  $("go").textContent=t("go"); $("repeat").textContent=t("repeat"); $("h-result").textContent=t("found"); $("h-trace").textContent=t("trace");
+  $("tracehelp").textContent=t("tracehelp"); $("play").textContent=t("play"); $("stop").textContent=t("stop"); $("h-ask").textContent=t("ask");
+  $("l-q").textContent=t("lq"); $("ask").textContent=t("askb"); $("mic").textContent=t("speak"); showMic(); $("micnote").textContent=t("micnote"); $("privacy").textContent=t("privacy");
+  if(S) showResult();
+}
+$("lang").addEventListener("change",applyLang);
+
+/* ---------- analyze ---------- */
+function headers(){ const h={}; const tk=$("token").value.trim(); if(tk) h["X-App-Token"]=tk; return h; }
+async function readError(r){ try{ const j=await r.json(); return j.detail||j.error||r.status; }catch(e){ return r.status; } }
+
+$("go").addEventListener("click",()=>analyze($("file").files[0]));
+$("file").addEventListener("change",()=>{ $("file").blur(); analyze($("file").files[0]); });
+async function analyze(f){
+  if(!f){ setStatus(t("noKey"),true); return; }
+  $("go").disabled=true; setStatus(t("reading"),true);
+  try{
+    const fd=new FormData(); fd.append("file",f);
+    const r=await fetch("/api/figure/analyze",{method:"POST",body:fd,headers:headers()});
+    if(!r.ok){ throw new Error(await readError(r)); }
+    const j=await r.json();
+    if(!j.ok){ S=null; $("result").hidden=true; $("tracecard").hidden=true; $("askcard").hidden=true; setStatus(j.error||"Could not read the figure.",true); return; }
+    S=j; showResult(); setStatus("",false); say(summaryText()+" "+confText());
+    $("summary").focus();
+  }catch(e){ setStatus(t("err")+e.message,true); }
+  finally{ $("go").disabled=false; }
+}
+
+function summaryText(){ return S.summary[L]; }
+function confText(){ return t("conf")+" "+t(S.level)+"."+(S.level==="low"?" "+t("cautionLow"):""); }
+function showResult(){
+  $("result").hidden=false; $("askcard").hidden=false;
+  $("summary").textContent=summaryText(); $("conflabel").textContent=t("conf");
+  const b=$("confbadge"); b.textContent=t(S.level)+" ("+Math.round(S.confidence*100)+"%)"; b.className="conf "+S.level;
+  $("caution").textContent=S.level==="low"?t("cautionLow"):t("cautionOther");
+  $("notes").innerHTML=""; (S.notes||[]).forEach(n=>{const li=document.createElement("li"); li.textContent=n; $("notes").appendChild(li);});
+  $("repeat").disabled=false;
+  if(S.kind==="graph" && S.samples.length){ $("tracecard").hidden=false; prepTrace(); draw(-1); }
+  else { $("tracecard").hidden=true; $("notes").insertAdjacentHTML("beforeend","<li>"+t("circuit")+"</li>"); }
+}
+$("repeat").addEventListener("click",()=>{ if(S) say(summaryText()+" "+confText()); });
+
+/* ---------- ask ---------- */
+async function doAsk(){
+  if(!S||asking){ return; } const q=$("q").value.trim(); if(!q) return;
+  asking=true; $("ask").disabled=true; $("answer").textContent="";
+  try{
+    const r=await fetch("/api/figure/ask",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},headers()),body:JSON.stringify({structure:S.structure,question:q,lang:L})});
+    if(!r.ok) throw new Error(await readError(r));
+    const j=await r.json(); $("answer").textContent=j.answer; say(j.answer);
+  }catch(e){ const m=t("err")+e.message; $("answer").textContent=m; say(m); }
+  finally{ asking=false; $("ask").disabled=false; }
+}
+$("ask").addEventListener("click",doAsk);
+$("q").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); doAsk(); } });
+
+/* ---------- voice mode ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let voiceOn=false, rec=null, cam=null;
+const HELPTEXT={
+ en:"Voice commands: take photo, read, play, stop, repeat, next point, previous point, Hindi, English, help. Anything else is treated as your question. Keys: Escape stops me talking, M turns the microphone on or off, C takes a photo, O opens a file, R repeats the summary, P plays the curve, N and B go to the next and previous key point, Q goes to the question box, Enter sends the question, H repeats this help.",
+ hi:"आवाज़ के आदेश: फोटो लो, पढ़ो, बजाओ, रुको, दोहराओ, अगला बिंदु, पिछला बिंदु, हिंदी, इंग्लिश, मदद। बाकी जो भी बोलें, वह सवाल माना जाएगा। कुंजियाँ: Escape बोलना रोकता है, M माइक चालू या बंद करता है, C फोटो लेता है, O फ़ाइल खोलता है, R सारांश दोहराता है, P वक्र बजाता है, N और B अगले और पिछले मुख्य बिंदु पर जाते हैं, Q सवाल के बॉक्स पर जाता है, Enter सवाल भेजता है, H यह मदद दोहराता है।"
+};
+function pauseListening(){ if(rec){ const r=rec; rec=null; r.onresult=r.onend=r.onerror=null; try{r.abort()}catch(e){} } }
+function listen(){
+  if(!voiceOn||speaking||rec||!SR) return;
+  const r=rec=new SR(); r.lang=t("speechLang"); r.interimResults=false; r.continuous=false;
+  r.onresult=ev=>command(ev.results[0][0].transcript);
+  r.onerror=ev=>{ if(ev.error==="not-allowed"||ev.error==="audio-capture"){ voiceOn=false; showMic(); setStatus(t("nomic"),true); } };
+  r.onend=()=>{ if(rec===r){ rec=null; setTimeout(listen,300); } };
+  try{ r.start(); }catch(e){ rec=null; }
+}
+function showMic(){ $("mic").textContent=voiceOn?(L==="hi"?"माइक बंद करें (M)":"Turn microphone off (M)"):(L==="hi"?"आवाज़ मोड शुरू करें (M)":"Start voice mode (M)"); $("mic").setAttribute("aria-pressed",voiceOn); }
+function toggleVoice(){
+  if(!SR){ setStatus(t("nomic"),true); return; }
+  voiceOn=!voiceOn; showMic();
+  if(voiceOn) say(HELPTEXT[L]); else { pauseListening(); say(L==="hi"?"माइक बंद है।":"Microphone off."); }
+}
+async function takePhoto(){
+  if($("go").disabled) return;
+  try{
+    if(!cam){
+      cam=document.createElement("video"); cam.muted=true; cam.playsInline=true;
+      cam.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment",width:{ideal:1920}}});
+      await cam.play();
+    }
+    say(L==="hi"?"आकृति को कैमरे के सामने स्थिर रखें। तीन सेकंड में फोटो।":"Hold the figure steady in front of the camera. Photo in three seconds.");
+    await new Promise(r=>setTimeout(r,6000));
+    const c=document.createElement("canvas"); c.width=cam.videoWidth; c.height=cam.videoHeight; c.getContext("2d").drawImage(cam,0,0);
+    const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",0.9));
+    cam.srcObject.getTracks().forEach(x=>x.stop()); cam=null;
+    analyze(new File([blob],"photo.jpg",{type:"image/jpeg"}));
+  }catch(e){ cam=null; setStatus(t("err")+e.message,true); }
+}
+function step(d){ if(!S||!S.samples.length) return; const k=nearestKey(d); if(k) jumpTo(k); else say(L==="hi"?"कोई और मुख्य बिंदु नहीं":"No more key points"); }
+function command(text){
+  const c=text.toLowerCase().replace(/[.?!।]+$/,"").trim(), is=re=>re.test(c);
+  if(is(/^(take (a )?(photo|picture)|capture|फ[ोो]टो( लो| खींचो)?)$/)) takePhoto();
+  else if(is(/^(read|read (the )?figure|पढ़ो|पढ़ें)$/)) $("go").click();
+  else if(is(/^(play|play (the )?curve|बजाओ)$/)) playAll();
+  else if(is(/^(stop|रुको|रोको)$/)){ stopTone(); if(S) draw(-1); }
+  else if(is(/^(repeat|दोहराओ)$/)) $("repeat").click();
+  else if(is(/^next( point)?$|^अगला( बिंदु)?$/)) step(1);
+  else if(is(/^previous( point)?$|^पिछला( बिंदु)?$/)) step(-1);
+  else if(is(/^(help|मदद)$/)) say(HELPTEXT[L]);
+  else if(is(/^(hindi|हिंदी|हिन्दी)$/)){ $("lang").value="hi"; applyLang(); say(HELPTEXT.hi); }
+  else if(is(/^(english|इंग्लिश|अंग्रेज़ी)$/)){ $("lang").value="en"; applyLang(); say(HELPTEXT.en); }
+  else if(S){ $("q").value=text; doAsk(); }
+  else say(L==="hi"?"पहले कोई आकृति पढ़ें। फोटो लो बोलें।":"Read a figure first. Say take photo.");
+}
+$("mic").addEventListener("click",toggleVoice);
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"){ stopTone(); if(S&&S.samples.length) draw(-1); if(e.target.id==="q") e.target.blur(); hush(); return; }
+  if(e.ctrlKey||e.altKey||e.metaKey||e.repeat||e.target.matches("input:not([type=file]),select,textarea")) return;
+  const k=e.key.toLowerCase();
+  if(k==="m") toggleVoice(); else if(k==="c") takePhoto(); else if(k==="o") $("file").click(); else if(k==="h") say(HELPTEXT[L]);
+  else if(k==="r") $("repeat").click(); else if(k==="p") playAll(); else if(k==="n") step(1); else if(k==="b") step(-1);
+  else if(k==="q"&&S){ e.preventDefault(); $("q").focus(); $("q").select(); }
+});
+
+/* ---------- plot ---------- */
+let X0,X1,Y0,Y1,idx=0;
+function prepTrace(){
+  const s=S.samples; X0=s[0][0]; X1=s[s.length-1][0];
+  Y0=Math.min(...s.map(p=>p[1])); Y1=Math.max(...s.map(p=>p[1])); if(Y1-Y0<1e-9){ Y0-=1; Y1+=1; }
+  idx=0;
+}
+function px(x){ return 40+(x-X0)/(X1-X0)*720; }
+function py(y){ return 360-(y-Y0)/(Y1-Y0)*320; }
+function draw(cur){
+  const c=$("cv").getContext("2d"); c.clearRect(0,0,800,400); c.fillStyle="#fff"; c.fillRect(0,0,800,400);
+  c.strokeStyle="#999"; c.lineWidth=1.5; c.beginPath();
+  if(X0<=0&&X1>=0){ c.moveTo(px(0),20); c.lineTo(px(0),380); }
+  if(Y0<=0&&Y1>=0){ c.moveTo(20,py(0)); c.lineTo(780,py(0)); } c.stroke();
+  c.strokeStyle="#1a3cff"; c.lineWidth=3.5; c.beginPath();
+  S.samples.forEach((p,i)=>{ i?c.lineTo(px(p[0]),py(p[1])):c.moveTo(px(p[0]),py(p[1])); }); c.stroke();
+  c.fillStyle="#d4351c"; (S.keypoints||[]).forEach(k=>{ c.beginPath(); c.arc(px(k.x),py(k.y),6,0,7); c.fill(); });
+  if(cur>=0){ const p=S.samples[cur]; c.fillStyle="#000"; c.beginPath(); c.arc(px(p[0]),py(p[1]),9,0,7); c.fill(); }
+}
+
+/* ---------- sound ---------- */
+let ac=null, osc=null, pan=null, gain=null, timer=null;
+function ensureAC(){ if(!ac){ ac=new (window.AudioContext||window.webkitAudioContext)(); } if(ac.state==="suspended") ac.resume(); }
+const freqOf=y=>220*Math.pow(4,(y-Y0)/(Y1-Y0));       // 220 Hz .. 880 Hz
+const panOf=x=>-1+2*(x-X0)/(X1-X0);
+function startTone(){
+  ensureAC(); stopTone();
+  osc=ac.createOscillator(); osc.type="sine"; gain=ac.createGain(); gain.gain.value=0.0001;
+  pan=ac.createStereoPanner?ac.createStereoPanner():null;
+  osc.connect(gain); if(pan){ gain.connect(pan); pan.connect(ac.destination); } else gain.connect(ac.destination);
+  osc.start(); gain.gain.exponentialRampToValueAtTime(0.25,ac.currentTime+0.03);
+}
+function setTone(i){ const p=S.samples[i]; osc.frequency.setTargetAtTime(freqOf(p[1]),ac.currentTime,0.01); if(pan) pan.pan.setTargetAtTime(panOf(p[0]),ac.currentTime,0.01); }
+function stopTone(){ clearInterval(timer); timer=null; if(osc){ try{ gain.gain.setTargetAtTime(0.0001,ac.currentTime,0.02); const o=osc; setTimeout(()=>{try{o.stop()}catch(e){}},120);}catch(e){} osc=null; } }
+function playAll(){
+  if(!S||!S.samples.length) return; try{speechSynthesis.cancel()}catch(e){}
+  idx=0; startTone(); setTone(0); const n=S.samples.length, dur=5000, step=dur/n; draw(0);
+  timer=setInterval(()=>{ idx++; if(idx>=n){ stopTone(); draw(-1); return; } setTone(idx); draw(idx); },step);
+}
+function blip(i){
+  startTone(); setTone(i); draw(i); setTimeout(stopTone,220);
+  const p=S.samples[i]; $("pos").textContent=`x ${(+p[0]).toFixed(2)}, y ${(+p[1]).toFixed(2)}`;
+}
+function nearestKey(dir){
+  const ks=(S.keypoints||[]); const cx=S.samples[idx][0];
+  const c=dir>0?ks.filter(k=>k.x>cx+1e-6):ks.filter(k=>k.x<cx-1e-6);
+  if(!c.length) return null; return dir>0?c[0]:c[c.length-1];
+}
+function jumpTo(k){
+  let best=0,bd=1e18; S.samples.forEach((p,i)=>{ const d=Math.abs(p[0]-k.x); if(d<bd){bd=d;best=i;} }); idx=best; blip(idx);
+  say(`${t("bp")[k.kind]||k.kind}, x ${(+k.x).toFixed(2)}, y ${(+k.y).toFixed(2)}`);
+}
+$("play").addEventListener("click",playAll); $("stop").addEventListener("click",()=>{stopTone(); draw(-1);});
+$("trace").addEventListener("keydown",e=>{
+  if(!S||!S.samples.length) return; const n=S.samples.length;
+  if(e.key===" "){ e.preventDefault(); playAll(); }
+  else if(e.key==="Escape"){ stopTone(); draw(-1); }
+  else if(e.key==="ArrowRight"||e.key==="ArrowLeft"){
+    e.preventDefault(); const d=e.key==="ArrowRight"?1:-1;
+    if(e.shiftKey){ const k=nearestKey(d); if(k) jumpTo(k); else say(L==="hi"?"कोई और मुख्य बिंदु नहीं":"No more key points"); }
+    else { idx=Math.max(0,Math.min(n-1,idx+d*Math.max(1,Math.round(n/40)))); blip(idx); }
+  }
+});
+applyLang();
+</script>
+</body>
+</html>
