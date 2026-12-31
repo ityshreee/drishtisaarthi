@@ -26,10 +26,14 @@ def guard(request: Request, kind: str):
     q.append(now)
 
 def llm(content, temperature=0.0, max_tokens=2000):
-    base, key, model = os.environ["LLM_BASE_URL"].rstrip("/"), os.environ["LLM_API_KEY"], os.environ["VISION_MODEL"]
+    base = os.environ["LLM_BASE_URL"].strip().rstrip("/"); model = os.environ["VISION_MODEL"].strip()
+    keys = [k.strip() for k in os.environ["LLM_API_KEY"].split(",") if k.strip()]   # several keys allowed, comma separated
+    timeout = float(os.environ.get("LLM_TIMEOUT", "150")); effort = os.environ.get("REASONING_EFFORT", "").strip()
+    body = {"model": model, "messages": [{"role": "user", "content": content}], "temperature": temperature, "max_tokens": max_tokens}
+    if effort: body["reasoning_effort"] = effort      # optional, e.g. low; only set if your provider supports it
     for k in range(4):
-        r = httpx.post(base + "/chat/completions", headers={"Authorization": f"Bearer {key}"}, timeout=90,
-                       json={"model": model, "messages": [{"role": "user", "content": content}], "temperature": temperature, "max_tokens": max_tokens})
+        key = keys[k % len(keys)]
+        r = httpx.post(base + "/chat/completions", headers={"Authorization": f"Bearer {key}"}, timeout=timeout, json=body)
         if r.status_code in (429, 500, 502, 503) and k < 3:
             time.sleep(2 ** k * 3); continue
         if r.status_code >= 400:
@@ -120,14 +124,19 @@ def analyze(request: Request, file: UploadFile = File(...)):
     mime = file.content_type if (file.content_type or "").startswith("image/") else "image/png"
     content = [{"type": "text", "text": EXTRACT_PROMPT}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}]
     notes = []
-    try: s1 = first_json(llm(content, 0.0))
-    except Exception as e: return {"ok": False, "error": f"I could not read this figure ({type(e).__name__}). Try a clearer, straighter photo."}
+    from concurrent.futures import ThreadPoolExecutor
+    two = os.environ.get("CHECKS", "2") != "1"
+    pool = ThreadPoolExecutor(2); f1 = pool.submit(llm, content, 0.0); f2 = pool.submit(llm, content, 0.5) if two else None
+    try: s1 = first_json(f1.result())
+    except Exception as e:
+        print("ANALYZE ERROR", type(e).__name__, e, flush=True)
+        return {"ok": False, "error": f"I could not read this figure ({type(e).__name__}). Try again, or use a clearer, straighter photo."}
     probs = validate(s1)
     if probs: return {"ok": False, "error": "I could not read this figure reliably.", "problems": probs, "structure": s1}
     factor = 0.8
-    if os.environ.get("CHECKS", "2") != "1":
+    if two:
         try:
-            s2 = first_json(llm(content, 0.5)); factor = agreement(s1, s2) if not validate(s2) else 0.5
+            s2 = first_json(f2.result()); factor = agreement(s1, s2) if not validate(s2) else 0.5
             if factor < 1: notes.append("A second reading of the figure did not fully agree with the first.")
         except Exception: factor, _ = 0.5, notes.append("A second reading could not be completed.")
     clarity = min(max(float(s1.get("ocr_clarity", 0.8) or 0.8), 0.0), 1.0)
