@@ -41,6 +41,8 @@ canvas{width:100%;height:auto;background:#fff;border-radius:8px}
   <div class="row">
     <div><label for="lang">Language / भाषा</label>
       <select id="lang"><option value="en">English</option><option value="hi">हिन्दी</option></select></div>
+    <div><label for="voice" id="l-voice">Voice</label>
+      <select id="voice" aria-label="Voice"></select></div>
     <div><label for="token" id="l-token">Access code (if given)</label>
       <input id="token" type="password" autocomplete="off"></div>
   </div>
@@ -94,7 +96,7 @@ const $=id=>document.getElementById(id);
 const T={
  en:{intro:"Take a photo of a graph or a simple circuit. Hear what it shows, ask questions by voice or typing, and trace a graph by sound.",
   step1:"1. Choose a figure",lfile:"Photo or image of the figure",ltoken:"Access code (if given)",go:"Read the figure",repeat:"Repeat summary",
-  reading:"Reading the figure. This can take about 20 seconds.",found:"What I found",conf:"How sure I am:",
+  reading:"Reading the figure. This can take about 20 seconds.",found:"What I found",conf:"How sure I am,",
   high:"fairly sure",medium:"somewhat sure",low:"not sure",
   cautionLow:"I am not sure about this reading. Please ask a teacher to check it before relying on it.",
   cautionOther:"This is a confidence estimate from two readings of the figure. It is not a guarantee.",
@@ -143,11 +145,24 @@ function speakable(s){
     .replace(/=/g,w("equals","बराबर"))
     .replace(/[()]/g," ").replace(/\s+/g," ").trim();
 }
-let speaking=false, utter=null, speakGuard=null;
+let speaking=false, utter=null, speakGuard=null, chosenVoice="";
+function voicesFor(){
+  const vs=(window.speechSynthesis?speechSynthesis.getVoices():[]), sl=t("speechLang").toLowerCase(), base=sl.split("-")[0];
+  const score=v=>{ const l=v.lang.replace("_","-").toLowerCase(); let s=0; if(l===sl) s+=4; else if(l.startsWith(base)) s+=2; if(/natural|online/i.test(v.name)) s+=3; if(/google/i.test(v.name)) s+=1; return s; };
+  return vs.filter(v=>v.lang.replace("_","-").toLowerCase().startsWith(base)).sort((a,b)=>score(b)-score(a));
+}
+function fillVoices(){
+  const sel=$("voice"), vs=voicesFor(); const keep=chosenVoice||(()=>{try{return localStorage.getItem("voice_"+L)||""}catch(e){return ""}})();
+  sel.innerHTML=""; vs.forEach(v=>{ const o=document.createElement("option"); o.value=v.name; o.textContent=v.name+" ("+v.lang+")"; sel.appendChild(o); });
+  if(vs.length){ sel.value=vs.some(v=>v.name===keep)?keep:vs[0].name; }
+}
+function currentVoice(){ const n=$("voice").value; return speechSynthesis.getVoices().find(v=>v.name===n)||null; }
+if(window.speechSynthesis) speechSynthesis.onvoiceschanged=fillVoices;
+
 function say(text){
   try{
     speechSynthesis.cancel(); pauseListening(); speaking=true;
-    const u=utter=new SpeechSynthesisUtterance(speakable(text)); u.lang=t("speechLang"); u.rate=0.95;
+    const u=utter=new SpeechSynthesisUtterance(speakable(text)); u.lang=t("speechLang"); u.rate=0.95; const cv=currentVoice(); if(cv){ u.voice=cv; u.lang=cv.lang; }
     const done=()=>{ if(u!==utter) return; clearTimeout(speakGuard); speaking=false; listen(); };
     u.onend=done; u.onerror=done;
     clearTimeout(speakGuard); speakGuard=setTimeout(done,4000+u.text.length*120);
@@ -160,13 +175,15 @@ function setStatus(s,speak){ $("status").textContent=s; if(speak) say(s); }
 /* ---------- language ---------- */
 function applyLang(){
   L=$("lang").value; document.documentElement.lang=L;
-  $("intro").textContent=t("intro"); $("h-step1").textContent=t("step1"); $("l-file").textContent=t("lfile"); $("l-token").textContent=t("ltoken");
+  $("intro").textContent=t("intro"); $("h-step1").textContent=t("step1"); $("l-file").textContent=t("lfile"); $("l-token").textContent=t("ltoken"); $("l-voice").textContent=L==="hi"?"आवाज़":"Voice";
   $("go").textContent=t("go"); $("repeat").textContent=t("repeat"); $("h-result").textContent=t("found"); $("h-trace").textContent=t("trace");
   $("tracehelp").textContent=t("tracehelp"); $("play").textContent=t("play"); $("stop").textContent=t("stop"); $("h-ask").textContent=t("ask");
   $("l-q").textContent=t("lq"); $("ask").textContent=t("askb"); $("mic").textContent=t("speak"); showMic(); $("micnote").textContent=t("micnote"); $("privacy").textContent=t("privacy");
+  fillVoices();
   if(S) showResult();
 }
 $("lang").addEventListener("change",applyLang);
+$("voice").addEventListener("change",()=>{ try{ localStorage.setItem("voice_"+L,$("voice").value); }catch(e){} say(L==="hi"?"यह मेरी आवाज़ है।":"This is my voice."); });
 
 
 /* ---------- progress while waiting: soft tick + spoken updates ---------- */

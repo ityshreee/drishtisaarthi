@@ -112,8 +112,11 @@ def describe(st):
         return en, hi_, samples, kp
     V, volt, cur, tot = E.circuit_solve(st)
     parts = ", ".join(f"{c['id']} {c['value']}" for c in st["components"] if str(c["kind"]).lower() != "battery")
-    en = f"Circuit with a {fmt(V)} volt battery and {parts}. Total resistance {fmt(V / tot)} ohms, total current {fmt(tot)} amperes."
-    hi_ = f"{fmt(V)} वोल्ट की बैटरी वाला सर्किट: {parts}। कुल प्रतिरोध {fmt(V / tot)} ओम, कुल धारा {fmt(tot)} एम्पियर।"
+    try:
+        te = topology_answer(st, "en").split(". ")[0].rstrip(".") + "."; th = topology_answer(st, "hi").split("।")[0] + "।"
+    except Exception: te = th = ""
+    en = f"Circuit with a {fmt(V)} volt battery and {parts}. {te} Total resistance {fmt(V / tot)} ohms, total current {fmt(tot)} amperes."
+    hi_ = f"{fmt(V)} वोल्ट की बैटरी वाला सर्किट: {parts}। {th} कुल प्रतिरोध {fmt(V / tot)} ओम, कुल धारा {fmt(tot)} एम्पियर।"
     return en, hi_, [], []
 
 @router.post("/api/figure/analyze")
@@ -183,6 +186,8 @@ SAY = {"en": {"value_at": "At that x, y is {v}.", "max_value": "The highest valu
               "current_through": "धारा {v} {u} है।", "voltage_across": "वोल्टेज {v} {u} है।", "power": "शक्ति {v} {u} है।"}}
 DECLINE = {"en": "I can't answer that from this figure. Please ask a teacher to check.", "hi": "मैं इस आकृति से इसका उत्तर नहीं दे सकता। कृपया शिक्षक से पूछें।"}
 
+HELP_C = {"en": "You can ask: total resistance, total current, current through R1, voltage across R2, power in R1, or whether the parts are in series or parallel.",
+          "hi": "आप पूछ सकते हैं: कुल प्रतिरोध, कुल धारा, R1 में धारा, R2 पर वोल्टेज, R1 में शक्ति, या भाग श्रेणी में हैं या समानांतर।"}
 HELP = {"en": "You can ask: highest value, lowest value, y at x equals 2, where is the peak, x intercepts, y intercept, slope, or period.",
         "hi": "आप पूछ सकते हैं: सबसे ऊँचा मान, सबसे नीचा मान, x बराबर 2 पर y, सबसे ऊँचा बिंदु कहाँ है, x अक्ष, y अक्ष, ढलान, या आवर्तकाल।"}
 
@@ -271,8 +276,8 @@ def ask(request: Request, body: Ask):
     def explain_or_decline():
         a = ai_answer(st, body.question, lang)
         note = "AI की व्याख्या: " if lang == "hi" else "AI explanation: "
-        return {"ok": True, "declined": a is None, "via": "ai", "answer": note + a if a else DECLINE[lang] + " " + HELP[lang]}
-    if kind == "circuit" and re.search(r"series|parallel|श्रेणी|समानांतर|calculat|how.*(resist|total)|कैसे", body.question, re.I):
+        return {"ok": True, "declined": a is None, "via": "ai", "answer": note + a if a else DECLINE[lang] + " " + (HELP_C if kind == "circuit" else HELP)[lang]}
+    if kind == "circuit" and re.search(r"series|parallel|श्रेणी|समानांतर|calculat|(how|why|explain|कैसे|क्यों).*(resist|total|प्रतिरोध)|(resist|total|प्रतिरोध).*(why|how|क्यों|कैसे)", body.question, re.I):
         try:
             t = topology_answer(st, lang)
             if t: return {"ok": True, "declined": False, "via": "code", "answer": t}
@@ -285,7 +290,7 @@ def ask(request: Request, body: Ask):
         except Exception: req = {"op": "none"}
     if req.get("op") in (None, "none"): return explain_or_decline()
     try: r = E.solve(st, req)
-    except Exception: return {"ok": True, "declined": True, "answer": DECLINE[lang] + " " + HELP[lang], "via": via}
+    except Exception: return {"ok": True, "declined": True, "answer": DECLINE[lang] + " " + (HELP_C if kind == "circuit" else HELP)[lang], "via": via}
     v = r["value"]
     if isinstance(v, bool): text = ({"en": "Yes, it opens upward.", "hi": "हाँ, यह ऊपर की ओर खुलता है।"} if v else {"en": "No, it opens downward.", "hi": "नहीं, यह नीचे की ओर खुलता है।"})[lang]
     elif isinstance(v, list):
