@@ -25,10 +25,10 @@ def guard(request: Request, kind: str):
     if len(q) >= n: raise HTTPException(429, "too many requests, please try again later")
     q.append(now)
 
-def llm(content, temperature=0.0, max_tokens=2000):
+def llm(content, temperature=0.0, max_tokens=2000, timeout=None):
     base = os.environ["LLM_BASE_URL"].strip().rstrip("/"); model = os.environ["VISION_MODEL"].strip()
     keys = [k.strip() for k in os.environ["LLM_API_KEY"].split(",") if k.strip()]   # several keys allowed, comma separated
-    timeout = float(os.environ.get("LLM_TIMEOUT", "150")); effort = os.environ.get("REASONING_EFFORT", "").strip()
+    timeout = timeout or float(os.environ.get("LLM_TIMEOUT", "150")); effort = os.environ.get("REASONING_EFFORT", "").strip()
     body = {"model": model, "messages": [{"role": "user", "content": content}], "temperature": temperature, "max_tokens": max_tokens}
     if effort: body["reasoning_effort"] = effort      # optional, e.g. low; only set if your provider supports it
     for k in range(4):
@@ -220,8 +220,8 @@ def ai_answer(st, q, lang):
                   "Take every number from the data below; do not calculate new numbers. "
                   "Never say 'as you can see' or refer to colours. If the question is unrelated to the figure or the data "
                   "is not enough, reply with only NONE.\nDATA: " + source + "\nQUESTION: " + q[:300])
-        for _ in range(2):
-            a = llm(prompt, 0.2, 2000).strip().replace("**", "^").replace("`", "")
+        for _ in range(1):
+            a = llm(prompt, 0.2, 2000, timeout=35).strip().replace("**", "^").replace("`", "")
             if not a or a.upper().startswith("NONE"): return None
             if grounded(a, source + " " + q): return a
     except Exception as e:
@@ -229,6 +229,33 @@ def ai_answer(st, q, lang):
     return None
 
 CONCEPT = r"\b(why|explain|meaning|mean|means|happens?|if|difference|compare|describe|understand)\b|\bhow (?!much|many)|क्यों|कैसे|समझा|अगर|मतलब"
+
+
+def topology_answer(st, lang):
+    """Explain series/parallel and how total resistance was computed, from the netlist (no model)."""
+    Rs = [c for c in st["components"] if str(c["kind"]).lower() != "battery"]
+    if not Rs: return None
+    V, volt, cur, tot = E.circuit_solve(st); R = V / tot
+    pairs = {tuple(sorted(map(str, c["nodes"]))) for c in Rs}
+    names = " and ".join(c["id"] for c in Rs); vals = [E.circuit_op(st, "power", {"id": c["id"]}) for c in Rs][:0]
+    nums = [float(re.findall(r"[\d.]+", str(c["value"]))[0]) for c in Rs]
+    if len(pairs) == 1 and len(Rs) > 1:
+        kind = "parallel"; calc = "1/R = " + " + ".join(f"1/{fmt(n)}" for n in nums) + f", so R = {fmt(R)} ohms"
+    else:
+        deg = {}
+        for c in Rs:
+            for n in c["nodes"]: deg[str(n)] = deg.get(str(n), 0) + 1
+        chain = len(Rs) > 1 and all(c["nodes"] and True for c in Rs) and sorted(deg.values()).count(1) >= 0
+        shared = [n for n, d in deg.items() if d >= 3]
+        if not shared and abs(sum(nums) - R) < 0.01 * R:
+            kind = "series"; calc = " + ".join(fmt(n) for n in nums) + f" = {fmt(R)} ohms"
+        else:
+            kind = "mixed"; calc = f"the circuit equations were solved, giving {fmt(R)} ohms"
+    if lang == "hi":
+        w = {"series": "श्रेणी क्रम में", "parallel": "समानांतर क्रम में", "mixed": "श्रेणी और समानांतर के मिश्रण में"}[kind]
+        return f"{names} {w} हैं। कुल प्रतिरोध: {calc}।"
+    w = {"series": "in series, so the resistances add", "parallel": "in parallel, so the reciprocals add", "mixed": "in a mix of series and parallel"}[kind]
+    return f"{names} are {w}. Total resistance: {calc}."
 
 class Ask(BaseModel):
     structure: dict
@@ -245,6 +272,11 @@ def ask(request: Request, body: Ask):
         a = ai_answer(st, body.question, lang)
         note = "AI की व्याख्या: " if lang == "hi" else "AI explanation: "
         return {"ok": True, "declined": a is None, "via": "ai", "answer": note + a if a else DECLINE[lang] + " " + HELP[lang]}
+    if kind == "circuit" and re.search(r"series|parallel|श्रेणी|समानांतर|calculat|how.*(resist|total)|कैसे", body.question, re.I):
+        try:
+            t = topology_answer(st, lang)
+            if t: return {"ok": True, "declined": False, "via": "code", "answer": t}
+        except Exception as e: print("TOPOLOGY ERROR", type(e).__name__, e, flush=True)
     if re.search(CONCEPT, body.question, re.I): return explain_or_decline()
     req = rule_route(kind, body.question); via = "rules"
     if req is None:

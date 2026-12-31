@@ -137,7 +137,7 @@ function speakable(s){
     .replace(/\bsqrt\b/g,w("square root of","वर्गमूल"))
     .replace(/\bexp\b/g,w("e to the power","e की घात"))
     .replace(/\bpi\b/g,w("pi","पाई"))
-    .replace(/[-−]/g,w("minus","माइनस"))
+    .replace(/(?<![A-Za-z\u0900-\u097F])[-−]|[-−](?![A-Za-z\u0900-\u097F])|(?<=\b[xy])[-−]/g,w("minus","माइनस"))
     .replace(/\+/g,w("plus","प्लस"))
     .replace(/\//g,w("divided by","भाग"))
     .replace(/=/g,w("equals","बराबर"))
@@ -168,6 +168,18 @@ function applyLang(){
 }
 $("lang").addEventListener("change",applyLang);
 
+
+/* ---------- progress while waiting: soft tick + spoken updates ---------- */
+let waitTick=null, waitSay=null, waitN=0;
+function startWait(){
+  stopWait(); waitN=0;
+  const tick=()=>{ try{ ensureAC(); const o=ac.createOscillator(), g=ac.createGain(); o.frequency.value=520; g.gain.value=0.0001; o.connect(g); g.connect(ac.destination); o.start();
+    g.gain.exponentialRampToValueAtTime(0.06,ac.currentTime+0.02); g.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+0.18); o.stop(ac.currentTime+0.2);}catch(e){} };
+  tick(); waitTick=setInterval(tick,2500);
+  waitSay=setInterval(()=>{ waitN++; const s=waitN<3?(L==="hi"?"अभी काम चल रहा है। कृपया प्रतीक्षा करें।":"Still working. Please wait."):(L==="hi"?"इसमें थोड़ा और समय लग रहा है।":"This is taking longer than usual."); $("status").textContent=s; try{ if(!speechSynthesis.speaking) say(s); }catch(e){} },12000);
+}
+function stopWait(){ clearInterval(waitTick); clearInterval(waitSay); waitTick=waitSay=null; }
+
 /* ---------- analyze ---------- */
 function headers(){ const h={}; const tk=$("token").value.trim(); if(tk) h["X-App-Token"]=tk; return h; }
 async function readError(r){ try{ const j=await r.json(); return j.detail||j.error||r.status; }catch(e){ return r.status; } }
@@ -176,7 +188,7 @@ $("go").addEventListener("click",()=>analyze($("file").files[0]));
 $("file").addEventListener("change",()=>{ $("file").blur(); analyze($("file").files[0]); });
 async function analyze(f){
   if(!f){ setStatus(t("noKey"),true); return; }
-  $("go").disabled=true; setStatus(t("reading"),true);
+  $("go").disabled=true; setStatus(t("reading"),true); startWait();
   try{
     const fd=new FormData(); fd.append("file",f);
     const r=await fetch("/api/figure/analyze",{method:"POST",body:fd,headers:headers()});
@@ -186,7 +198,7 @@ async function analyze(f){
     S=j; showResult(); setStatus("",false); say(summaryText()+" "+confText());
     $("summary").focus();
   }catch(e){ setStatus(t("err")+e.message,true); }
-  finally{ $("go").disabled=false; }
+  finally{ stopWait(); $("go").disabled=false; }
 }
 
 function summaryText(){ return S.summary[L]; }
@@ -208,11 +220,12 @@ async function doAsk(){
   if(!S||asking){ return; } const q=$("q").value.trim(); if(!q) return;
   asking=true; $("ask").disabled=true; $("answer").textContent="";
   try{
-    const r=await fetch("/api/figure/ask",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},headers()),body:JSON.stringify({structure:S.structure,question:q,lang:L})});
+    const ac2=new AbortController(); const to=setTimeout(()=>ac2.abort(),50000); say(L==="hi"?"सोच रहा हूँ":"Thinking"); $("answer").textContent=L==="hi"?"सोच रहा हूँ...":"Thinking..."; startWait();
+    const r=await fetch("/api/figure/ask",{method:"POST",signal:ac2.signal,headers:Object.assign({"Content-Type":"application/json"},headers()),body:JSON.stringify({structure:S.structure,question:q,lang:L})}); clearTimeout(to);
     if(!r.ok) throw new Error(await readError(r));
     const j=await r.json(); $("answer").textContent=j.answer; say(j.answer);
-  }catch(e){ const m=t("err")+e.message; $("answer").textContent=m; say(m); }
-  finally{ asking=false; $("ask").disabled=false; }
+  }catch(e){ const m=e.name==="AbortError"?(L==="hi"?"जवाब में बहुत देर लगी। कृपया फिर से पूछें।":"That took too long. Please ask again."):t("err")+e.message; $("answer").textContent=m; say(m); }
+  finally{ stopWait(); asking=false; $("ask").disabled=false; }
 }
 $("ask").addEventListener("click",doAsk);
 $("q").addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); doAsk(); } });
@@ -247,7 +260,7 @@ async function takePhoto(){
       cam.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment",width:{ideal:1920}}});
       await cam.play();
     }
-    say(L==="hi"?"आकृति को कैमरे के सामने स्थिर रखें। तीन सेकंड में फोटो।":"Hold the figure steady in front of the camera. Photo in three seconds.");
+    say(L==="hi"?"आकृति को कैमरे के सामने स्थिर रखें। कुछ सेकंड में फोटो।":"Hold the figure steady in front of the camera. Photo in a few seconds.");
     await new Promise(r=>setTimeout(r,6000));
     const c=document.createElement("canvas"); c.width=cam.videoWidth; c.height=cam.videoHeight; c.getContext("2d").drawImage(cam,0,0);
     const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",0.9));
