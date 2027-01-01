@@ -190,9 +190,9 @@ $("voice").addEventListener("change",()=>{ try{ localStorage.setItem("voice_"+L,
 let waitTick=null, waitSay=null, waitN=0;
 function startWait(){
   stopWait(); waitN=0;
-  const tick=()=>{ try{ ensureAC(); const o=ac.createOscillator(), g=ac.createGain(); o.frequency.value=520; g.gain.value=0.0001; o.connect(g); g.connect(ac.destination); o.start();
-    g.gain.exponentialRampToValueAtTime(0.06,ac.currentTime+0.02); g.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+0.18); o.stop(ac.currentTime+0.2);}catch(e){} };
-  tick(); waitTick=setInterval(tick,2500);
+  const tick=()=>{ try{ ensureAC(); const o=ac.createOscillator(), g=ac.createGain(); o.frequency.value=660; g.gain.value=0.0001; o.connect(g); g.connect(ac.destination); o.start();
+    g.gain.exponentialRampToValueAtTime(0.3,ac.currentTime+0.02); g.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+0.4); o.stop(ac.currentTime+0.45);}catch(e){} };
+  tick(); waitTick=setInterval(tick,1800);
   waitSay=setInterval(()=>{ waitN++; const s=waitN<3?(L==="hi"?"अभी काम चल रहा है। कृपया प्रतीक्षा करें।":"Still working. Please wait."):(L==="hi"?"इसमें थोड़ा और समय लग रहा है।":"This is taking longer than usual."); $("status").textContent=s; try{ if(!speechSynthesis.speaking) say(s); }catch(e){} },12000);
 }
 function stopWait(){ clearInterval(waitTick); clearInterval(waitSay); waitTick=waitSay=null; }
